@@ -1,7 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 00 – Setup: schemas, volume, folders
-# MAGIC Run **once**. Creates `f1_raw`, `f1_bronze`, `f1_silver`, `f1_gold` and the volume `f1_raw.landing` with its folders.
+# MAGIC Run **once**. Creates `f1_raw`, `f1_bronze`, `f1_silver`, `f1_gold` (owned by the SDP pipeline), `f1_lab` (imperative learning notebooks) and the volume `f1_raw.landing` with its folders.
 # MAGIC Then upload files in the UI: **Catalog → <catalog> → f1_raw → landing → Upload to this volume**.
 
 # COMMAND ----------
@@ -9,7 +9,7 @@
 dbutils.widgets.text("catalog", "workspace")
 CATALOG = dbutils.widgets.get("catalog")
 
-for schema in ["f1_raw", "f1_bronze", "f1_silver", "f1_gold"]:
+for schema in ["f1_raw", "f1_bronze", "f1_silver", "f1_gold", "f1_lab"]:
     spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{schema}")
 spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOG}.f1_raw.landing")
 

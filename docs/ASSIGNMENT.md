@@ -4,6 +4,8 @@
 
 > **About the data:** drivers, teams, circuits and the race calendar are the **real 2026 Formula 1 season** (first five rounds). **Race results, lap times, penalties and pit stops are synthetic** – generated for practice, not the real outcomes.
 
+> **Current plan (v2, 22 Dec 2026):** the pipeline is built **twice in different depth**: a small **imperative learning baseline** (notebooks, schema `f1_lab`) for the mechanics, then the full **production version as a Spark Declarative Pipeline** (`pipelines/f1_sdp`). **Section 14 overrides** sections 4.1–4.4, 5, 6 (layout) and 8 where they differ. The data rules S1–S16 and G1–G8 stay the same.
+
 ---
 
 ## 1. Context and goal
@@ -368,3 +370,91 @@ Remember: the results are synthetic – a surprising championship order is expec
 | Pivot | `df.groupBy("driver_id").pivot("round").sum("points")` | `PIVOT (...)` |
 | Cross join | `drivers.crossJoin(races)` | `CROSS JOIN` |
 | Append to table | `df.write.mode("append").saveAsTable(t)` | `INSERT INTO` |
+
+
+---
+
+## 14. Version 2 – imperative baseline + Spark Declarative Pipeline (current plan)
+
+### 14.1 Why two versions
+
+| Part | Purpose |
+|---|---|
+| **Imperative baseline** (`notebooks/imperative/`, schema `f1_lab`) | Learn what SDP hides: Structured Streaming, checkpoint, `availableNow`, idempotency, schema drift, manual quarantine and de-dup. Only Bronze for results + one Silver step. |
+| **SDP production version** (`pipelines/f1_sdp/`, schemas `f1_bronze`, `f1_silver`, `f1_gold`) | The full pipeline, declarative: streaming tables, expectations, AUTO CDC, materialized views. Acceptance checks run against these tables. |
+
+**Rule:** the two versions never write to the same tables. SDP owns `f1_bronze`, `f1_silver`, `f1_gold`; the imperative notebooks write only to `f1_lab`.
+
+### 14.2 Imperative baseline
+
+| # | Requirement |
+|---|---|
+| L1 | `f1_lab.bronze_results` with Auto Loader (`cloudFiles`, JSON), `trigger(availableNow=True)`, `schemaLocation` and `checkpointLocation` under `landing/_checkpoints/lab/`. |
+| L2 | Metadata columns `_source_file` (`_metadata.file_path`) and `_ingested_at`; `schemaHints "penalties STRING"` (as B2–B3). |
+| L3 | `display()` the result and write down: how many rows, what is in `_rescued_data`. |
+| L4 | **Idempotency:** run twice without new files → zero new rows. Write the result in `decisions.md`. |
+| L5 | **Schema drift:** upload round 4, run → observe the failure and the message; run again → it succeeds. Write down what happened and why. |
+| L6 | `02_silver_dedup_quarantine`: rules S4–S8 on `f1_lab.bronze_results`. |
+| L7 | Split valid / invalid rows: `f1_lab.silver_results_quarantine` with `dq_reason` (S9). |
+| L8 | De-dup with `row_number()` (S10) → `f1_lab.silver_results`. |
+
+**Done when:** you can explain, without notes, what the checkpoint stores and why a re-run adds no rows.
+
+### 14.3 Spark Declarative Pipeline `f1_sdp`
+
+**Pipeline settings:** serverless; default catalog = `workspace` (or your catalog); tables are written with **fully qualified names** into `f1_bronze`, `f1_silver`, `f1_gold`; source code folder `pipelines/f1_sdp/` from the **Git folder**. Python API: `from pyspark import pipelines as dp` (older docs and examples use `import dlt` – same concepts).
+
+| # | Layer | Requirement |
+|---|---|---|
+| P1 | Bronze | `bronze_results`, `bronze_pit_stops` as **streaming tables** fed by Auto Loader; metadata columns and `schemaHints` as B2–B3. |
+| P2 | Bronze | `bronze_drivers`, `bronze_constructors`, `bronze_races` as **materialized views** (batch read of the reference files). |
+| P3 | Bronze | No filters, no fixes. |
+| P4 | Bronze | Round 4 schema change: observe how the pipeline update handles it. Write it down and compare with L5. |
+| P5 | Silver | Reference tables S1–S3 as materialized views. |
+| P6 | Silver | A **view** `results_typed` with rules S4–S8 and a computed `dq_reason` (S9, first broken rule, NULL if valid). |
+| P7 | Silver | `silver_results_quarantine`: **streaming table** with the rows where `dq_reason IS NOT NULL`. (Expectations alone do not keep the bad rows with a reason – this is the design decision for ADR-002.) |
+| P8 | Silver | `silver_results` via **AUTO CDC** (`create_auto_cdc_flow` / `AUTO CDC INTO`) from the valid rows: keys `race_id, driver_id`; sequence by `record_version`, then `_ingested_at`; **SCD type 1**. This handles duplicates and the round 5 late correction. |
+| P9 | Silver | At least **two expectations** on the valid flow (e.g. `driver_id IS NOT NULL`, `points >= 0`) with `expect_or_drop` as a safety net – they should drop **0** rows. Check this in the pipeline UI. |
+| P10 | Silver | `silver_penalties` (S11) and `silver_pit_stops` + `silver_pit_stops_quarantine` (S13–S16) as **materialized views** (they read the de-duplicated data, which is not append-only). |
+| P11 | Gold | G1–G3 + two optional tables (section 4.3) as **materialized views in SQL** (`gold.sql`). |
+| P12 | Observability | Instead of `pipeline_run_log`, use the pipeline **event log**: rows written per table and expectation results. Bonus: a SQL query over the event log. |
+
+### 14.4 Lakeflow Job (replaces section 5)
+
+| # | Requirement |
+|---|---|
+| J1 | Job `f1_mini_pipeline` with 2 tasks: `sdp` (**pipeline task**, runs `f1_sdp`) → `checks` (notebook `99_acceptance_checks`). |
+| J2 | Job parameter `catalog` passed to the `checks` notebook. |
+| J3 | Run manually after each new round is uploaded. Bonus: file arrival trigger. |
+| J4 | The imperative notebooks are **not** part of the Job – they are run by hand for learning. |
+
+### 14.5 Repository layout (replaces section 6 layout)
+
+```
+f1-mini-pipeline/
+├── README.md
+├── CLAUDE.md
+├── docs/ASSIGNMENT.md, docs/decisions.md
+├── notebooks/
+│   ├── 00_setup.py
+│   ├── imperative/01_bronze_autoloader.py
+│   ├── imperative/02_silver_dedup_quarantine.py
+│   └── 99_acceptance_checks.py
+├── pipelines/f1_sdp/bronze.py, silver.py, gold.sql
+└── data/sample/
+```
+
+### 14.6 Sessions (replaces section 8)
+
+| # | Session | Done when |
+|---|---|---|
+| 1 | Setup (`00_setup`), upload reference + round 1, **profile** round 1 | issues listed in `decisions.md` |
+| 2 | Imperative Bronze (L1–L4) | re-run adds zero rows |
+| 3 | Imperative Silver (L6–L8) + round 4 schema drift (L5) | lab tables + notes |
+| 4 | SDP Bronze (P1–P3) – reset: re-upload only rounds 1–3 is fine | pipeline green, 5 bronze tables |
+| 5 | SDP Silver: typed view + quarantine (P5–P7) | quarantine populated |
+| 6 | SDP Silver: AUTO CDC + expectations + penalties + pit stops (P8–P10) | silver_results correct |
+| 7 | SDP Gold in SQL (P11) + Job (14.4) | job green up to gold |
+| 8 | Rounds 4–5, `99_acceptance_checks` green, short comparison imperative vs SDP in `decisions.md` | Definition of Done |
+
+**Acceptance numbers (section 9) stay the same**, except `pipeline_run_log` (replaced by the event log, P12). The quarantine count may be 5 or 6 as before.

@@ -1,6 +1,6 @@
 # F1 Mini Pipeline
 
-An incremental **medallion pipeline (Bronze → Silver → Gold)** on Databricks for Formula 1 race data, orchestrated by a **Lakeflow Job** and versioned in Git.
+An incremental **medallion pipeline (Bronze → Silver → Gold)** on Databricks for Formula 1 race data, built as a **Spark Declarative Pipeline**, orchestrated by a **Lakeflow Job** and versioned in Git. A small **imperative baseline** (Auto Loader + Structured Streaming by hand) is kept alongside it to compare the two approaches.
 
 A fictional analytics team, *PitWall Analytics*, receives two files from an unreliable data vendor after every race: race results (JSON) and pit stops (CSV). The pipeline ingests them incrementally, cleans and validates them without losing bad rows, and builds championship standings and race analytics.
 
@@ -11,12 +11,12 @@ A fictional analytics team, *PitWall Analytics*, receives two files from an unre
 ```
  Landing volume (UC)          Bronze               Silver                    Gold
  ───────────────────          ──────               ──────                    ────
- results/*.json   ─┐                                                         driver standings
- pit_stops/*.csv  ─┼─ Auto Loader ─▶ raw, unchanged ─▶ typed, validated ─▶   constructor standings
- reference/*      ─┘  (availableNow)   + metadata      de-duplicated         race summary
-                                                       + quarantine          pit stop analytics
+ results/*.json   ─┐  streaming tables     view + quarantine        materialized views
+ pit_stops/*.csv  ─┼─ (Auto Loader) ─▶ raw, unchanged ─▶ AUTO CDC (SCD1) ─▶ driver / constructor standings
+ reference/*      ─┘                   + metadata        expectations         race summary, analytics
 
- Lakeflow Job "f1_mini_pipeline":  bronze ──▶ silver ──▶ gold ──▶ checks
+ Spark Declarative Pipeline "f1_sdp"   (pipelines/f1_sdp: bronze.py · silver.py · gold.sql)
+ Lakeflow Job "f1_mini_pipeline":  sdp pipeline task ──▶ acceptance checks
 ```
 
 ## Data problems the pipeline handles
@@ -35,9 +35,10 @@ Bad rows are never dropped silently: they go to `*_quarantine` tables with a `dq
 | Path | Purpose |
 |---|---|
 | `notebooks/00_setup.py` | schemas, landing volume, folders |
-| `notebooks/01_bronze_ingest.py` | Auto Loader ingestion |
-| `notebooks/02_silver_transform.py` | cleaning, validation, quarantine, de-dup |
-| `notebooks/03_gold_marts.py` | business tables |
+| `pipelines/f1_sdp/bronze.py` | streaming tables with Auto Loader, reference tables |
+| `pipelines/f1_sdp/silver.py` | typing, quarantine, AUTO CDC de-dup, expectations |
+| `pipelines/f1_sdp/gold.sql` | business tables as materialized views |
+| `notebooks/imperative/` | learning baseline: Auto Loader, checkpoints, manual de-dup and quarantine |
 | `notebooks/99_acceptance_checks.py` | expected numbers after all 5 rounds |
 | `docs/ASSIGNMENT.md` | full specification |
 | `docs/decisions.md` | design decisions (ADRs) and problem log |
@@ -49,8 +50,9 @@ Bad rows are never dropped silently: they go to `*_quarantine` tables with a `dq
 1. Link this repo as a **Git folder** in Databricks.
 2. Run `00_setup` once.
 3. Upload `data/sample/reference/*` and round 1 files to the landing volume.
-4. Run the Lakeflow Job. Upload the next round and run again.
-5. After round 5, `99_acceptance_checks` should pass.
+4. Create the pipeline `f1_sdp` from `pipelines/f1_sdp/` and the Lakeflow Job (pipeline task → checks).
+5. Run the Job. Upload the next round and run again.
+6. After round 5, `99_acceptance_checks` should pass.
 
 ## How this project is built
 
@@ -58,9 +60,10 @@ AI-assisted, human-designed. I define the architecture, the rules and the expect
 
 ## Status
 
-- [ ] Setup and Git folder
-- [ ] Bronze
-- [ ] Silver
-- [ ] Gold
+- [x] Setup and Git folder
+- [ ] Imperative baseline: Bronze + Silver step
+- [ ] SDP Bronze
+- [ ] SDP Silver
+- [ ] SDP Gold
 - [ ] Lakeflow Job
 - [ ] All 5 rounds processed, acceptance checks green

@@ -2,16 +2,16 @@
 
 Format for each decision: **Context → Decision → Alternatives → Consequences**. Short: 4–6 lines each.
 
-## ADR-001: Auto Loader for Bronze
-- **Context:** files arrive one per round; a file must never be processed twice.
+## ADR-001: Spark Declarative Pipeline for the production version, imperative baseline for learning
+- **Context:** ...
 - **Decision:** ...
-- **Alternatives:** batch read + list of processed files; COPY INTO; Declarative Pipelines streaming table
+- **Alternatives:** ...
 - **Consequences:** ...
 
-## ADR-002: Quarantine instead of deleting bad rows
+## ADR-002: Quarantine table with dq_reason next to SDP expectations
 - ...
 
-## ADR-003: De-duplication by record_version
+## ADR-003: AUTO CDC (SCD1, sequence by record_version) for duplicates and late corrections
 - ...
 
 ## Data issues found while profiling
