@@ -1,0 +1,6 @@
+race_id,round,race_name,circuit,country,race_date,scheduled_laps
+R01,1,Australian Grand Prix,Albert Park Circuit,Australia,2026-03-08,58
+R02,2,Chinese Grand Prix,Shanghai International Circuit,China,2026-03-15,56
+R03,3,Japanese Grand Prix,Suzuka Circuit,Japan,2026-03-29,53
+R04,4,Miami Grand Prix,Miami International Autodrome,United States,2026-05-03,57
+R05,5,Canadian Grand Prix,Circuit Gilles Villeneuve,Canada,2026-05-24,70
